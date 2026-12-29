@@ -66,7 +66,7 @@ pub async fn sign_all(apps: &[PathBuf], udid: &str, apple_id_file: &Path) -> Res
     for app in apps {
         println!("signing {}...", app.file_name().unwrap().to_string_lossy());
         let (dir, _) = sideloader
-            .sign_app(app.clone(), None, false, None::<fn(f32) -> std::future::Ready<()>>, None, Some(udid))
+            .sign_app(app.clone(), None, None::<fn(f32) -> std::future::Ready<()>>, None, Some(udid))
             .await
             .context(format!("signing {} failed", app.display()))?;
         signed.push(dir);
