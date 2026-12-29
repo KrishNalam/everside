@@ -68,17 +68,24 @@ async fn on_usb(udid: &str) -> bool {
 
 /// Tailscale reports a peer's direct LAN endpoint ("CurAddr") when both sides share a network.
 /// Only a private address means the phone is on home Wi-Fi, which is the only path lockdown accepts.
+/// CurAddr is empty while the tunnel is idle, so ping the phone first to bring the direct path up.
 async fn lan_ip_from_tailscale() -> Option<IpAddr> {
+    let peer = ios_peer().await?;
+    if peer["CurAddr"].as_str().is_none_or(str::is_empty) {
+        let ts_ip = peer["TailscaleIPs"][0].as_str()?.to_owned();
+        // --until-direct (the default) stops as soon as the direct path is up.
+        let _ = tokio::process::Command::new("tailscale").args(["ping", "-c", "5", &ts_ip]).output().await;
+    }
+    let addr = ios_peer().await?["CurAddr"].as_str()?.rsplit_once(':')?.0.trim_matches(['[', ']']).to_owned();
+    match addr.parse::<IpAddr>().ok()? {
+        IpAddr::V4(v4) if v4.is_private() => Some(IpAddr::V4(v4)),
+        _ => None,
+    }
+}
+
+/// The online iPhone in `tailscale status`.
+async fn ios_peer() -> Option<serde_json::Value> {
     let out = tokio::process::Command::new("tailscale").args(["status", "--json"]).output().await.ok()?;
     let v: serde_json::Value = serde_json::from_slice(&out.stdout).ok()?;
-    v["Peer"].as_object()?.values().find_map(|p| {
-        if p["OS"] != "iOS" || p["Online"] != true {
-            return None;
-        }
-        let addr = p["CurAddr"].as_str()?.rsplit_once(':')?.0.trim_matches(['[', ']']);
-        match addr.parse::<IpAddr>().ok()? {
-            IpAddr::V4(v4) if v4.is_private() => Some(IpAddr::V4(v4)),
-            _ => None,
-        }
-    })
+    v["Peer"].as_object()?.values().find(|p| p["OS"] == "iOS" && p["Online"] == true).cloned()
 }
