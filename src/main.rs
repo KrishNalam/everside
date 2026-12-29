@@ -20,12 +20,13 @@ const MIN_AGE: Duration = Duration::from_secs(4 * 24 * 3600);
 const WARN_AGE: Duration = Duration::from_secs(6 * 24 * 3600);
 
 const USAGE: &str = "\
-usage: ipa-renew [--force] [--host <ip>]
+usage: ipa-renew [--force] [--login] [--host <ip>]
 
 Re-signs every .ipa in apps/ and reinstalls it on the paired iPhone (USB or home Wi-Fi).
 Does nothing if the last renewal is under 4 days old, unless --force.
 
   --force        renew now regardless of age
+  --login        ask for your Apple ID and password (and 2FA code), save them, then renew now
   --host <ip>    reach the phone at this address instead of USB/Tailscale discovery
 
 env: IPA_UDID (pick a phone if several are paired), IPA_DEBUG=1 (verbose logs)";
@@ -37,7 +38,8 @@ async fn main() -> Result<(), Report> {
         println!("{USAGE}");
         return Ok(());
     }
-    let force = args.iter().any(|a| a == "--force");
+    let login = args.iter().any(|a| a == "--login");
+    let force = login || args.iter().any(|a| a == "--force");
     let host = match args.iter().position(|a| a == "--host") {
         Some(i) => Some(args.get(i + 1).ok_or_else(|| report!("--host needs an address"))?.parse::<IpAddr>()?),
         None => None,
@@ -48,6 +50,9 @@ async fn main() -> Result<(), Report> {
     let level = if std::env::var_os("IPA_DEBUG").is_some() { LevelFilter::DEBUG } else { LevelFilter::WARN };
     tracing_subscriber::fmt().with_max_level(level).init();
 
+    if login {
+        sign::login(&state_dir()?.join("apple-id"))?;
+    }
     let stamp = state_dir()?.join("last-renewed");
     let result = run(&stamp, force, host).await;
     warn_if_expiring(&stamp, &result);
@@ -71,7 +76,7 @@ async fn run(stamp: &Path, force: bool, host: Option<IpAddr>) -> Result<(), Repo
         device::Target::Wifi(ip) => println!("phone found on Wi-Fi at {ip}"),
     }
 
-    let signed = sign::sign_all(&apps, &udid).await?;
+    let signed = sign::sign_all(&apps, &udid, &state_dir()?.join("apple-id")).await?;
     let status = tokio::process::Command::new("uv")
         .args(["run", "-q", "--with", "pymobiledevice3==11.82.0", "python", "-I"])
         .arg(Path::new(ROOT).join("scripts/install.py"))

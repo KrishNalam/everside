@@ -1,6 +1,9 @@
 //! Signing with a fresh 7-day profile, using the Apple ID login iloader saved in the keyring.
 
-use std::{io::IsTerminal, path::PathBuf};
+use std::{
+    io::{IsTerminal, Write},
+    path::{Path, PathBuf},
+};
 
 use isideload::{
     anisette::{AnisetteClientInfo, remote_v3::RemoteV3AnisetteProvider},
@@ -22,15 +25,11 @@ use rootcause::prelude::*;
 const ILOADER: &str = "iloader";
 
 /// Returns one signed `.app` folder per input IPA, in the same order.
-pub async fn sign_all(apps: &[PathBuf], udid: &str) -> Result<Vec<PathBuf>, Report> {
-    let ids: serde_json::Value = serde_json::from_slice(&std::fs::read(
-        std::env::var("HOME")? + "/.local/share/me.nabdev.iloader/data.json",
-    )?)?;
-    let email = ids["ids"][0]
-        .as_str()
-        .ok_or_else(|| report!("no Apple ID saved in iloader: log in there once with \"save credentials\""))?
-        .to_lowercase();
-    let password = keyring::Entry::new(ILOADER, &email)?.get_password()?;
+pub async fn sign_all(apps: &[PathBuf], udid: &str, apple_id_file: &Path) -> Result<Vec<PathBuf>, Report> {
+    let email = apple_id(apple_id_file)?;
+    let password = keyring::Entry::new(ILOADER, &email)?
+        .get_password()
+        .context("no saved Apple ID password: run `ipa-renew --login` in a terminal")?;
 
     let anisette = RemoteV3AnisetteProvider::default_provider()?
         .set_serial_number("0".into())
@@ -73,4 +72,44 @@ pub async fn sign_all(apps: &[PathBuf], udid: &str) -> Result<Vec<PathBuf>, Repo
         signed.push(dir);
     }
     Ok(signed)
+}
+
+/// The Apple ID saved by `--login`, else the first one iloader saved.
+fn apple_id(apple_id_file: &Path) -> Result<String, Report> {
+    if let Ok(email) = std::fs::read_to_string(apple_id_file) {
+        return Ok(email.trim().to_owned());
+    }
+    let ids: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(std::env::var("HOME")? + "/.local/share/me.nabdev.iloader/data.json")
+            .context("no Apple ID saved: run `ipa-renew --login` in a terminal")?,
+    )?;
+    Ok(ids["ids"][0].as_str().ok_or_else(|| report!("no Apple ID saved: run `ipa-renew --login`"))?.to_lowercase())
+}
+
+/// Ask for the Apple ID and password, and save them where iloader keeps them (the session keyring),
+/// so iloader and ipa-renew share one login. The next sign-in checks them for real.
+pub fn login(apple_id_file: &Path) -> Result<(), Report> {
+    if !std::io::stdin().is_terminal() {
+        bail!("--login needs a terminal");
+    }
+    print!("Apple ID email: ");
+    std::io::stdout().flush()?;
+    let mut email = String::new();
+    std::io::stdin().read_line(&mut email)?;
+    let email = email.trim().to_lowercase();
+
+    print!("Password (hidden): ");
+    std::io::stdout().flush()?;
+    // ponytail: stty instead of a password crate; Linux/macOS terminals only.
+    let echo = |on: bool| std::process::Command::new("stty").arg(if on { "echo" } else { "-echo" }).status();
+    echo(false)?;
+    let mut password = String::new();
+    let read = std::io::stdin().read_line(&mut password);
+    echo(true)?;
+    println!();
+    read?;
+
+    keyring::Entry::new(ILOADER, &email)?.set_password(password.trim_end_matches(['\r', '\n']))?;
+    std::fs::write(apple_id_file, format!("{email}\n"))?;
+    Ok(())
 }
