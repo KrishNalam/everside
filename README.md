@@ -30,9 +30,12 @@ Tools for this already exist. Each one gives something up:
 | [SideStore](https://sidestore.io) | ✅ (on the phone itself) | ❌ needs SideStore + a VPN app | ✅ | – | – | – |
 | [Sideloadly](https://sideloadly.io) daemon | ✅ | ✅ | ❌ | ✅ | ✅ | ❌ |
 | [iloader](https://iloader.app) | ❌ (installs by hand) | ✅ | ✅ | ✅ | ✅ | ✅ |
+| [Impactor](https://github.com/claration/impactor) | ✅ (USB only on Linux) | ✅ | ✅ | ✅ | ✅ | ✅ |
 | **ipa-renew** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 
-`ipa-renew` is the only one that renews in the background with nothing on the phone, is open source, and runs on Linux too. It is a single command-line program with no GUI and no server to keep open: the OS scheduler starts it, it does its check, and it exits.
+The closest is Impactor, a full sideloading app with a GUI. On Linux, though, its auto-refresh needs the phone plugged in; `ipa-renew` renews over Wi-Fi there too. `ipa-renew` does only the renewing. It is a single command-line program with no GUI and no server to keep open: the OS scheduler starts it, it does its check, and it exits.
+
+> **Status:** tested with a real iPhone on Linux. The Windows and macOS builds pass CI but haven't been tried with a real phone yet. If you run one, please [say how it went](../../issues/new/choose).
 
 ## What you need
 
@@ -181,6 +184,12 @@ It holds `apps/` (your IPAs), `renew.log` (one timestamped line per attempt), `l
 
 A locked iPhone dozes on Wi-Fi and only answers now and then, so a run can miss it. That's fine: the next run is 30 minutes later, and a renewal is only due after 4 days, which leaves 3 days of slack. Once the phone answers, `ipa-renew` keeps that one connection open while it signs and installs, so the phone can't drop off halfway.
 
+## Your Apple ID and what leaves your computer
+
+- **Your password** is saved in your OS keychain and used only to sign in to Apple.
+- **A third-party server helps with the login.** Apple expects sign-ins to carry device-verification codes ("anisette data") that only Apple's own software can make. `ipa-renew` gets them from `mac-ani.jkcoxson.com`, a server it doesn't control. That server sees your IP address and the identifier and verification data of the made-up "Mac" that `ipa-renew` signs in as. It is not sent your Apple ID, password or 2FA code.
+- **There is no `ipa-renew` server** and no telemetry. If you'd rather not use your main Apple ID, a separate free one works too.
+
 ## Limitations
 
 - **Same network only.** Apple only accepts these connections from the local network. A VPN back home (Tailscale, WireGuard) reaches the phone, but iOS hangs up as soon as the session starts. The phone has to be home about once every 5 days.
@@ -190,7 +199,7 @@ A locked iPhone dozes on Wi-Fi and only answers now and then, so a run can miss 
 
 ## Troubleshooting
 
-Check the log first (`renew.log` in the folder above), or run `IPA_DEBUG=1 ipa-renew --force` in a terminal.
+Check the log first (`renew.log` in the folder above), or run `IPA_DEBUG=1 ipa-renew --force` in a terminal. Don't post debug output publicly: it can contain login tokens.
 
 | Message | Fix |
 |---|---|
@@ -212,6 +221,10 @@ scripts/phone.py   find the phone and install, with pymobiledevice3 (embedded in
 
 - **Signing** is Rust with [isideload](https://github.com/nab138/isideload), the library iloader is built on. It talks to Apple's developer services, handles anisette, and re-signs nested bundles. It reuses iloader's settings exactly, so Apple sees the same trusted "Mac" (no repeated 2FA) and the same certificate.
 - **The iPhone side** is [pymobiledevice3](https://github.com/doronz88/pymobiledevice3), which `uv` fetches at a pinned version on first run. Its Wi-Fi connections hold up on current iOS, it finds pair records wherever each OS keeps them, and it answers the phone's heartbeat so a session stays alive. The script is compiled into the binary and written next to your apps on each run.
+
+## Contributing
+
+Bug reports and pull requests are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md). Report security problems [privately](SECURITY.md).
 
 ## Credits
 
