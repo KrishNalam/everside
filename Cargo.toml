@@ -2,6 +2,7 @@
 name = "ipa-renew"
 version = "0.2.0"
 edition = "2024"
+license = "MIT"
 
 [dependencies]
 isideload = "1.0.2"

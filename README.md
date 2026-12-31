@@ -216,3 +216,7 @@ scripts/phone.py   find the phone and install, with pymobiledevice3 (embedded in
 ## Credits
 
 [isideload](https://github.com/nab138/isideload) and [iloader](https://github.com/nab138/iloader) by nab138, [pymobiledevice3](https://github.com/doronz88/pymobiledevice3) by doronz88, [idevice](https://github.com/jkcoxson/idevice) by jkcoxson.
+
+## License
+
+MIT, see [LICENSE](LICENSE).
