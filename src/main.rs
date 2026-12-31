@@ -66,6 +66,9 @@ async fn main() -> Result<(), Report> {
         None => None,
     };
 
+    // ring, not aws-lc-rs: no C toolchain needed on Windows. Its provider is deprecated only for
+    // lacking post-quantum key exchange, which Apple's endpoints don't need.
+    #[allow(deprecated)]
     rustls::crypto::ring::default_provider().install_default().ok();
     isideload::init().ok();
     let level = if std::env::var_os("IPA_DEBUG").is_some() { LevelFilter::DEBUG } else { LevelFilter::WARN };
