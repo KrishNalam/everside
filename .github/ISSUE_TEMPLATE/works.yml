@@ -1,0 +1,22 @@
+name: It works (or doesn't) on my setup
+description: Tell us how it went on your computer and iPhone, especially on Windows or macOS
+title: "Tested on: "
+body:
+  - type: input
+    id: setup
+    attributes:
+      label: Computer OS, iPhone model and iOS version
+    validations: { required: true }
+  - type: checkboxes
+    id: worked
+    attributes:
+      label: What worked?
+      options:
+        - label: Logging in with --login
+        - label: Renewing over USB
+        - label: Renewing over Wi-Fi
+        - label: The scheduled run, without starting it by hand
+  - type: textarea
+    id: notes
+    attributes:
+      label: Anything confusing or missing in the README?
