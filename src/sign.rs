@@ -80,13 +80,13 @@ fn apple_id(apple_id_file: &Path) -> Result<String, Report> {
         return Ok(email.trim().to_owned());
     }
     let ids: serde_json::Value = serde_json::from_slice(
-        &std::fs::read(std::env::var("HOME")? + "/.local/share/me.nabdev.iloader/data.json")
+        &std::fs::read(crate::user_dir(false)?.join("me.nabdev.iloader/data.json"))
             .context("no Apple ID saved: run `ipa-renew --login` in a terminal")?,
     )?;
     Ok(ids["ids"][0].as_str().ok_or_else(|| report!("no Apple ID saved: run `ipa-renew --login`"))?.to_lowercase())
 }
 
-/// Ask for the Apple ID and password, and save them where iloader keeps them (the session keyring),
+/// Ask for the Apple ID and password, and save them where iloader keeps them (the OS keychain),
 /// so iloader and ipa-renew share one login. The next sign-in checks them for real.
 pub fn login(apple_id_file: &Path) -> Result<(), Report> {
     if !std::io::stdin().is_terminal() {
@@ -98,18 +98,8 @@ pub fn login(apple_id_file: &Path) -> Result<(), Report> {
     std::io::stdin().read_line(&mut email)?;
     let email = email.trim().to_lowercase();
 
-    print!("Password (hidden): ");
-    std::io::stdout().flush()?;
-    // ponytail: stty instead of a password crate; Linux/macOS terminals only.
-    let echo = |on: bool| std::process::Command::new("stty").arg(if on { "echo" } else { "-echo" }).status();
-    echo(false)?;
-    let mut password = String::new();
-    let read = std::io::stdin().read_line(&mut password);
-    echo(true)?;
-    println!();
-    read?;
-
-    keyring::Entry::new(ILOADER, &email)?.set_password(password.trim_end_matches(['\r', '\n']))?;
+    let password = rpassword::prompt_password("Password (hidden): ")?;
+    keyring::Entry::new(ILOADER, &email)?.set_password(&password)?;
     std::fs::write(apple_id_file, format!("{email}\n"))?;
     Ok(())
 }
