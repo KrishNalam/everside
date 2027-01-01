@@ -68,6 +68,9 @@ async fn main() -> Result<(), Report> {
     }
     let dir = user_dir(true)?.join("ipa-renew");
     std::fs::create_dir_all(dir.join("apps"))?;
+    if let Some(arg) = unknown_arg(&args) {
+        bail!("unknown argument: {arg}\n\n{USAGE}");
+    }
     let login = args.iter().any(|a| a == "--login");
     if args.iter().any(|a| a == "--install") {
         return install::install(&dir, login);
@@ -97,6 +100,47 @@ async fn main() -> Result<(), Report> {
     }
     warn_if_expiring(&stamp, &result);
     result
+}
+
+fn unknown_arg(args: &[String]) -> Option<&str> {
+    let mut expect_host = false;
+    for arg in args {
+        if expect_host {
+            expect_host = false;
+            continue;
+        }
+        match arg.as_str() {
+            "--host" => expect_host = true,
+            "--install" | "--force" | "--login" => {}
+            _ => return Some(arg),
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod argument_tests {
+    use super::unknown_arg;
+
+    fn args(values: &[&str]) -> Vec<String> {
+        values.iter().map(|v| (*v).to_owned()).collect()
+    }
+
+    #[test]
+    fn accepts_known_flags_and_host_value() {
+        assert_eq!(unknown_arg(&args(&["--force", "--host", "192.0.2.1"])), None);
+    }
+
+    #[test]
+    fn rejects_unknown_flag_and_positional_argument() {
+        assert_eq!(unknown_arg(&args(&["--froce"])), Some("--froce"));
+        assert_eq!(unknown_arg(&args(&["unexpected"])), Some("unexpected"));
+    }
+
+    #[test]
+    fn reports_missing_host_value_separately() {
+        assert_eq!(unknown_arg(&args(&["--host"])), None);
+    }
 }
 
 async fn run(dir: &Path, stamp: &Path, force: bool, host: Option<IpAddr>) -> Result<(), Report> {
