@@ -49,7 +49,19 @@ jobs:
           if [ "$RUNNER_OS" = Windows ]; then IPA_TEST_EXE=$(cygpath -w "$IPA_TEST_EXE.exe"); fi
           export IPA_TEST_EXE
           cargo test --target ${{ matrix.target }} -- --ignored
+          # Windows' first run on its own is up to 30 minutes away: check it's due, then start it now.
+          if [ "$RUNNER_OS" = Windows ]; then
+            powershell -NoProfile -Command '
+              $ErrorActionPreference = "Stop"
+              $next = (Get-ScheduledTaskInfo ipa-renew).NextRunTime
+              "now $(Get-Date), next run $next"
+              if (-not $next -or $next -gt (Get-Date).AddMinutes(31)) { throw "no run is due within 30 minutes" }
+              Start-ScheduledTask ipa-renew'
+          fi
           for _ in $(seq 60); do grep -s "no .ipa files" "$dir/ipa-renew/renew.log" && exit 0; sleep 2; done
+          if [ "$RUNNER_OS" = Windows ]; then
+            powershell -NoProfile -Command 'Get-ScheduledTask ipa-renew | Format-List State; (Get-ScheduledTask ipa-renew).Principal, (Get-ScheduledTask ipa-renew).Actions, (Get-ScheduledTaskInfo ipa-renew) | Format-List *; query user'
+          fi
           echo "the scheduled job never ran"; exit 1
       - name: Stage binary
         shell: bash
