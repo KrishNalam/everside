@@ -48,60 +48,29 @@ The closest is Impactor, a full sideloading app with a GUI. On Linux, though, it
 
 Download the binary for your computer from [Releases](../../releases), or build it yourself with [Rust](https://rustup.rs): `cargo build --release` (the binary is `target/release/ipa-renew`).
 
-Then follow the section for your OS. Each one does the same four things: pair the phone, allow Wi-Fi, log in to Apple, and schedule the program.
+Then follow the section for your OS. The last step is the same everywhere: `--install` copies the program into place, asks for your Apple ID, password and 2FA code, renews your apps if the phone is in reach, and schedules a check every 30 minutes. Your password goes into the OS keychain.
 
 ### Windows
 
 1. **Install Apple's device driver**: [Apple Devices](https://apps.microsoft.com/detail/9np83lwlpz9k) from the Microsoft Store (or iTunes). It runs the Apple Mobile Device Service, which `ipa-renew` talks to.
 2. **Pair and allow Wi-Fi:** plug the iPhone in, unlock it, tap **Trust**. In Apple Devices, select the phone and turn on **Show this iPhone when on Wi-Fi** (iTunes: *Sync with this iPhone over Wi-Fi*), then **Apply**.
-3. **Put the program in place** (PowerShell):
+3. **Add your apps:** copy your `.ipa` files into `%LOCALAPPDATA%\ipa-renew\apps` (create the folder if it isn't there).
+4. **Install**, in PowerShell, from the folder you downloaded it to:
    ```powershell
-   mkdir "$env:LOCALAPPDATA\ipa-renew\apps" -Force
-   Move-Item ipa-renew-windows-x86_64.exe "$env:LOCALAPPDATA\ipa-renew\ipa-renew.exe"
-   ```
-   Copy your `.ipa` files into `%LOCALAPPDATA%\ipa-renew\apps`.
-4. **Log in once and do the first renewal** (asks for your Apple ID, password and 2FA code):
-   ```powershell
-   & "$env:LOCALAPPDATA\ipa-renew\ipa-renew.exe" --login
-   ```
-   The password is kept in Windows Credential Manager.
-5. **Schedule it every 30 minutes**, hidden, on battery too:
-   ```powershell
-   $exe = "$env:LOCALAPPDATA\ipa-renew\ipa-renew.exe"
-   Register-ScheduledTask -TaskName ipa-renew `
-     -Action (New-ScheduledTaskAction -Execute conhost.exe -Argument "--headless `"$exe`"") `
-     -Trigger (New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval (New-TimeSpan -Minutes 30)) `
-     -Settings (New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable)
+   .\ipa-renew-windows-x86_64.exe --install
    ```
 
 ### macOS
 
 1. **Pair and allow Wi-Fi:** plug the iPhone in, unlock it, tap **Trust**. In Finder, select the phone, turn on **Show this iPhone when on Wi-Fi**, then **Apply**.
-2. **Put the program in place:**
+2. **Add your apps:** copy your `.ipa` files into `~/Library/Application Support/ipa-renew/apps` (create the folder if it isn't there).
+3. **Install**, in Terminal, from the folder you downloaded it to:
    ```sh
-   mkdir -p ~/.local/bin "$HOME/Library/Application Support/ipa-renew/apps"
-   mv ipa-renew-macos-* ~/.local/bin/ipa-renew && chmod +x ~/.local/bin/ipa-renew
-   xattr -d com.apple.quarantine ~/.local/bin/ipa-renew 2>/dev/null   # downloaded binaries only
+   xattr -d com.apple.quarantine ipa-renew-macos-* 2>/dev/null   # downloaded binaries only
+   chmod +x ipa-renew-macos-*
+   ./ipa-renew-macos-* --install
    ```
-   Copy your `.ipa` files into `~/Library/Application Support/ipa-renew/apps`.
-3. **Log in once and do the first renewal:** `~/.local/bin/ipa-renew --login`. The password is kept in your login Keychain. If macOS asks whether `ipa-renew` may use it, choose **Always Allow**.
-4. **Schedule it every 30 minutes** with a launch agent:
-   ```sh
-   cat > ~/Library/LaunchAgents/ipa-renew.plist <<EOF
-   <?xml version="1.0" encoding="UTF-8"?>
-   <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-   <plist version="1.0"><dict>
-     <key>Label</key><string>ipa-renew</string>
-     <key>ProgramArguments</key><array><string>$HOME/.local/bin/ipa-renew</string></array>
-     <key>StartInterval</key><integer>1800</integer>
-     <key>RunAtLoad</key><true/>
-     <key>EnvironmentVariables</key><dict>
-       <key>PATH</key><string>$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string>
-     </dict>
-   </dict></plist>
-   EOF
-   launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/ipa-renew.plist
-   ```
+   If macOS asks whether `ipa-renew` may use the keychain, choose **Always Allow**.
 
 ### Linux
 
@@ -111,43 +80,32 @@ Then follow the section for your OS. Each one does the same four things: pair th
    uvx pymobiledevice3 lockdown pair                  # tap Trust on the phone
    uvx pymobiledevice3 lockdown wifi-connections on
    ```
-3. **Put the program in place:**
+3. **Add your apps:** copy (or symlink) your `.ipa` files into `~/.local/state/ipa-renew/apps` (create the folder if it isn't there).
+4. **Install**, from the folder you downloaded it to:
    ```sh
-   mkdir -p ~/.local/bin ~/.local/state/ipa-renew/apps
-   mv ipa-renew-linux-x86_64 ~/.local/bin/ipa-renew && chmod +x ~/.local/bin/ipa-renew
+   chmod +x ipa-renew-linux-x86_64
+   ./ipa-renew-linux-x86_64 --install
    ```
-   Copy (or symlink) your `.ipa` files into `~/.local/state/ipa-renew/apps`.
-4. **Log in once and do the first renewal:** `ipa-renew --login`. The password goes into your desktop keyring.
-5. **Schedule it every 30 minutes** with a systemd user timer:
-   ```sh
-   mkdir -p ~/.config/systemd/user
-   cat > ~/.config/systemd/user/ipa-renew.service <<'EOF'
-   [Unit]
-   Description=Renew sideloaded iPhone apps
+   This uses a systemd user timer. Without systemd, have cron run `~/.local/bin/ipa-renew` every 30 minutes.
 
-   [Service]
-   Type=oneshot
-   ExecStart=%h/.local/bin/ipa-renew
-   Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
-   EOF
-   cat > ~/.config/systemd/user/ipa-renew.timer <<'EOF'
-   [Unit]
-   Description=Renew sideloaded iPhone apps every 30 minutes
+### Update or uninstall
 
-   [Timer]
-   OnStartupSec=2min
-   OnUnitActiveSec=30min
+To update, download the new version and run it with `--install` again. It keeps your login and apps.
 
-   [Install]
-   WantedBy=timers.target
-   EOF
-   systemctl --user enable --now ipa-renew.timer
-   ```
-   It runs inside your login session, so it can reach the keyring and show notifications.
+To stop the renewals:
+
+| OS | Command |
+|---|---|
+| Windows | `Unregister-ScheduledTask ipa-renew` (PowerShell) |
+| macOS | `launchctl bootout gui/$(id -u)/ipa-renew; rm ~/Library/LaunchAgents/ipa-renew.plist` |
+| Linux | `systemctl --user disable --now ipa-renew.timer` |
+
+Then delete the program (`~/.local/bin/ipa-renew`, on Windows it's in the folder below) and [its folder](#usage).
 
 ## Usage
 
 ```sh
+ipa-renew --install        # set up or update: copy into place, log in, renew, schedule
 ipa-renew                  # renew if the last renewal is 4+ days old (what the scheduler runs)
 ipa-renew --force          # renew now
 ipa-renew --login          # save a new Apple ID / password (asks for 2FA), then renew now
@@ -155,11 +113,13 @@ ipa-renew --host 1.2.3.4   # reach the phone at this address instead of looking 
 ipa-renew --help           # also prints where your apps folder is
 ```
 
+If your terminal can't find `ipa-renew`, use its full path: `~/.local/bin/ipa-renew`, or `& "$env:LOCALAPPDATA\ipa-renew\ipa-renew.exe"` in PowerShell.
+
 To add or swap an app, drop its `.ipa` into the apps folder and run `ipa-renew --force`.
 
 | Env var | Purpose |
 |---|---|
-| `IPA_UDID` | Pick the phone when several are paired with this computer |
+| `IPA_UDID` | Pick the phone when several are paired with this computer. Set it before `--install` so scheduled runs use it too (on Windows, set it for your user with `setx`) |
 | `IPA_DEBUG=1` | Verbose logs, including every Apple request and the iPhone side's full output |
 
 **Files**, all in one folder per user (`ipa-renew --help` shows it):
@@ -207,7 +167,7 @@ Check the log first (`renew.log` in the folder above), or run `IPA_DEBUG=1 ipa-r
 | `Your account information was entered incorrectly`, or keyring / `NoEntry` errors | Run `ipa-renew --login` in a terminal |
 | `Apple wants a 2FA code` | Apple stopped trusting this computer: run `ipa-renew --force` in a terminal and enter the code |
 | `no .ipa files in …` | Put your IPAs in the folder it names |
-| `couldn't run uv` | [Install uv](https://docs.astral.sh/uv/getting-started/installation/), and on macOS/Linux make sure the scheduler's `PATH` includes it (`~/.local/bin`) |
+| `couldn't run uv` | [Install uv](https://docs.astral.sh/uv/getting-started/installation/), and on macOS/Linux run `ipa-renew --install` again if it has moved |
 | `NotPairedError` / `PairingDialogResponsePending` | Plug the phone in, unlock it, tap **Trust**, and repeat the pairing step for your OS |
 | Windows: Bonjour finds nothing | Allow Python through Windows Firewall when prompted, or rely on Apple Devices' Wi-Fi sync (step 2) |
 
@@ -215,6 +175,7 @@ Check the log first (`renew.log` in the folder above), or run `IPA_DEBUG=1 ipa-r
 
 ```
 src/main.rs        CLI, 4-day schedule, per-OS folders, log, expiry notification
+src/install.rs     --install: copy into place, schedule with Task Scheduler / launchd / systemd
 src/sign.rs        Apple ID login (--login, or iloader's saved one) and signing, with isideload
 scripts/phone.py   find the phone and install, with pymobiledevice3 (embedded in the binary)
 ```
