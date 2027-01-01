@@ -36,6 +36,7 @@ jobs:
         run: |
           out=$(uv run -q --no-project --python 3.13 --with pymobiledevice3==11.82.0 python -I scripts/phone.py 2>&1 || true)
           grep -q "phone.py session" <<<"$out" || { echo "$out"; exit 1; }
+          uv run -q --no-project --python 3.13 --with pymobiledevice3==11.82.0 python -I tests/phone_check.py scripts/phone.py
       # With no apps to renew, a scheduled run logs "no .ipa files": proof that the OS started it.
       - name: The scheduled job really runs
         if: matrix.target != 'x86_64-apple-darwin'

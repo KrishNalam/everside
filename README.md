@@ -2,7 +2,7 @@
 
 **Auto-refresh your sideloaded iPhone apps before the 7 days run out, whenever your phone is home.**
 
-Apps you sideload with a free Apple ID stop opening after 7 days. `ipa-renew` is a small program that runs in the background on your computer (Windows, macOS or Linux). Every 30 minutes it checks whether your iPhone is plugged in or on the same Wi-Fi. Any app last renewed 4 or more days ago is signed again with a fresh 7-day profile and reinstalled. Your app data is kept. To add or update an app, just drop its `.ipa` in a folder. You never have to touch the phone.
+Apps you sideload with a free Apple ID stop opening after 7 days. `ipa-renew` is a small program that runs in the background on your computer (Windows, macOS or Linux). Every 30 minutes it checks whether your iPhone is plugged in or on the same Wi-Fi. Any app last renewed 4 or more days ago gets a fresh 7-day profile, usually in seconds and without reinstalling it. Your app data is kept. To add or update an app, just drop its `.ipa` in a folder. You never have to touch the phone.
 
 There is **nothing to install on the iPhone**: no store app, no VPN, no profile.
 
@@ -17,7 +17,7 @@ ipa-renew ── every app renewed < 4 days ago? ──► exit
    │
    ├─ sign ──── your Apple ID, saved once in the OS keychain (isideload)
    │
-   └─ install ─ over the same connection, kept open so the phone can't doze off (pymobiledevice3)
+   └─ send ──── just the new profile if the phone has the same app, else the whole app (pymobiledevice3)
 ```
 
 ## Why another one?
@@ -151,7 +151,9 @@ It holds `apps/` (your IPAs), `renew.log` (one timestamped line per attempt), `r
 
 **Warnings:** you get a notification, at most every 12 hours, when an app is a day from expiring or a new one can't be installed. It says why.
 
-**When something fails:** each app is renewed on its own, so one broken app doesn't stop the rest. After a failure it tries again in about 30 minutes, then less and less often, up to every 6 hours. `--force` tries right away.
+**New profile or full install:** if the phone already has the same version, signed with the same certificate, only the new profile is sent. A new or changed `.ipa`, or a new certificate, means a full install.
+
+**When something fails:** if the phone drops off halfway, it reconnects and tries again. Each app is renewed on its own, so one broken app doesn't stop the rest. After a failure it tries again in about 30 minutes, then less and less often, up to every 6 hours. `--force` tries right away.
 
 **Already use iloader?** `ipa-renew` reads iloader's saved login (with *save credentials* on), device trust and signing certificate, so you can skip `--login`. Both tools share one login and one certificate instead of fighting over them.
 
@@ -161,7 +163,7 @@ It holds `apps/` (your IPAs), `renew.log` (one timestamped line per attempt), `r
 2. **The last Wi-Fi address it was seen at**, tried directly.
 3. **Bonjour** on the local network (`_apple-mobdev2._tcp`, the service iPhones announce for Wi-Fi sync), for up to 15 seconds. This is the main Wi-Fi path on Linux.
 
-A locked iPhone dozes on Wi-Fi and only answers now and then, so a run can miss it. That's fine: the next run is 30 minutes later, and a renewal is only due after 4 days, which leaves 3 days of slack. Once the phone answers, `ipa-renew` keeps that one connection open while it signs and installs, so the phone can't drop off halfway.
+A locked iPhone dozes on Wi-Fi and only answers now and then, so a run can miss it. That's fine: the next run is 30 minutes later, and a renewal is only due after 4 days, which leaves 3 days of slack. Once the phone answers, `ipa-renew` keeps that one connection open while it signs and installs, so the phone is less likely to drop off halfway.
 
 ## Your Apple ID and what leaves your computer
 

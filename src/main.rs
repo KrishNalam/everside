@@ -210,10 +210,13 @@ async fn run(dir: &Path, force: bool, host: Option<IpAddr>) -> Result<(), Report
 async fn renew(dir: &Path, due: &[PathBuf], udid: &str, mut phone: Phone) -> Result<(), Report> {
     // phone.py keeps the connection (and so the phone) awake while we sign.
     let signed = sign::sign_all(due, udid, dir).await;
-    let folders: Vec<&PathBuf> = signed.iter().flatten().flatten().collect();
-    let sent = if folders.is_empty() { Ok(()) } else { phone.install(&folders) };
+    let jobs: Vec<serde_json::Value> = (signed.iter().flatten().zip(due))
+        .filter_map(|(folder, ipa)| Some((folder.as_ref().ok()?, ipa)))
+        .map(|(folder, ipa)| serde_json::json!({ "app": folder, "certs": state::certs(dir, ipa) }))
+        .collect();
+    let sent = if jobs.is_empty() { Ok(()) } else { phone.install(&jobs) };
     let finished = phone.finish_installs();
-    for folder in folders {
+    for folder in signed.iter().flatten().flatten() {
         std::fs::remove_dir_all(folder).ok();
     }
     let signed = signed?;
@@ -226,18 +229,17 @@ async fn renew(dir: &Path, due: &[PathBuf], udid: &str, mut phone: Phone) -> Res
     let mut failures = Vec::new();
     for (ipa, signed) in due.iter().zip(signed) {
         let name = ipa.file_name().unwrap_or_default().to_string_lossy();
-        let error = match signed {
-            Err(e) => Some(first_line(&e)),
+        let outcome = match signed {
+            Err(e) => serde_json::json!({ "error": first_line(&e) }),
             // phone.py answers in the order it was given the apps, and stops early only if it crashes.
-            Ok(_) => outcomes.next().unwrap_or_else(|| Some(err.clone())),
+            Ok(_) => outcomes.next().unwrap_or_else(|| serde_json::json!({ "error": err })),
         };
-        match error {
-            None => {
-                state::renewed(dir, ipa)?;
-                say!("renewed {name} for 7 days");
-            }
-            Some(e) => failures.push(format!("{name}: {e}")),
+        if let Some(e) = outcome["error"].as_str() {
+            failures.push(format!("{name}: {e}"));
+            continue;
         }
+        state::renewed(dir, ipa, outcome["certs"].as_str().unwrap_or_default())?;
+        say!("renewed {name} for 7 days ({})", if outcome["quick"] == true { "new profile only" } else { "installed" });
     }
     if !failures.is_empty() {
         bail!("{} of {} apps not renewed: {}", failures.len(), due.len(), failures.join("; "));
@@ -278,20 +280,19 @@ impl Phone {
         Ok(if line.trim().is_empty() { None } else { Some(serde_json::from_str(&line)?) })
     }
 
-    fn install(&mut self, apps: &[&PathBuf]) -> Result<(), Report> {
+    fn install(&mut self, apps: &[serde_json::Value]) -> Result<(), Report> {
         let mut stdin = self.child.stdin.take().unwrap();
         writeln!(stdin, "{}", serde_json::to_string(apps)?)?;
         Ok(())
     }
 
-    /// Each install's outcome, in order: None if it worked, else why not. Also the last stderr line.
-    fn finish_installs(mut self) -> Result<(Vec<Option<String>>, String), Report> {
+    /// What phone.py said about each app, in order. Also the last stderr line.
+    fn finish_installs(mut self) -> Result<(Vec<serde_json::Value>, String), Report> {
         drop(self.child.stdin.take());
         let mut outcomes = Vec::new();
         let mut line = String::new();
         while self.stdout.read_line(&mut line)? > 0 {
-            let outcome: serde_json::Value = serde_json::from_str(&line)?;
-            outcomes.push(outcome["error"].as_str().map(str::to_owned));
+            outcomes.push(serde_json::from_str(&line)?);
             line.clear();
         }
         Ok((outcomes, self.finish()?.1))

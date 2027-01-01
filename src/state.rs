@@ -33,10 +33,18 @@ fn fingerprint(ipa: &Path) -> String {
     format!("{} {}", m.len(), modified.as_millis())
 }
 
+/// What phone.py said about the certificate this exact file was last installed with; None if it
+/// never was installed.
+pub fn certs(dir: &Path, ipa: &Path) -> Option<String> {
+    let text = fs::read_to_string(stamp(dir, ipa)).ok()?;
+    let (file, certs) = text.split_once('\n')?;
+    (file == fingerprint(ipa)).then(|| certs.to_owned())
+}
+
 /// How long ago this exact file was put on the phone; None if it never was.
 pub fn age(dir: &Path, ipa: &Path) -> Option<Duration> {
-    let stamp = stamp(dir, ipa);
-    (fs::read_to_string(&stamp).ok()? == fingerprint(ipa)).then(|| age_of(&stamp))?
+    certs(dir, ipa)?;
+    age_of(&stamp(dir, ipa))
 }
 
 pub fn due(dir: &Path, ipa: &Path) -> bool {
@@ -46,9 +54,9 @@ pub fn due(dir: &Path, ipa: &Path) -> bool {
     }
 }
 
-pub fn renewed(dir: &Path, ipa: &Path) -> std::io::Result<()> {
+pub fn renewed(dir: &Path, ipa: &Path, certs: &str) -> std::io::Result<()> {
     fs::create_dir_all(dir.join("renewed"))?;
-    fs::write(stamp(dir, ipa), fingerprint(ipa))
+    fs::write(stamp(dir, ipa), format!("{}\n{certs}", fingerprint(ipa)))
 }
 
 /// Up to 0.3.0 there was one stamp for all apps. Hand its time on to each app it covered.
@@ -57,7 +65,7 @@ pub fn adopt_old_stamp(dir: &Path, apps: &[PathBuf]) -> std::io::Result<()> {
     let Ok(when) = fs::metadata(&old).and_then(|m| m.modified()) else { return Ok(()) };
     for ipa in apps {
         if age(dir, ipa).is_none() && fs::metadata(ipa)?.modified()? <= when {
-            renewed(dir, ipa)?;
+            renewed(dir, ipa, "")?;
             fs::File::options().write(true).open(stamp(dir, ipa))?.set_modified(when)?;
         }
     }
@@ -128,14 +136,15 @@ mod tests {
         assert!(!due(&dir, &ipa), "may still be copying");
         backdate(&ipa, DAY);
         assert!(due(&dir, &ipa), "new app");
-        renewed(&dir, &ipa).unwrap();
-        assert!(!due(&dir, &ipa));
+        renewed(&dir, &ipa, "c1").unwrap();
+        assert!(!due(&dir, &ipa) && certs(&dir, &ipa).unwrap() == "c1");
         backdate(&stamp(&dir, &ipa), 5 * DAY);
         assert!(due(&dir, &ipa), "old enough");
-        renewed(&dir, &ipa).unwrap();
+        renewed(&dir, &ipa, "c1").unwrap();
         fs::write(&ipa, "version two").unwrap();
         backdate(&ipa, 9 * DAY);
         assert!(due(&dir, &ipa), "replaced by a file with an old date");
+        assert!(certs(&dir, &ipa).is_none(), "a new version needs a full install");
         fs::remove_dir_all(dir).unwrap();
     }
 
