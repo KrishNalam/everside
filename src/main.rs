@@ -39,6 +39,7 @@ the same Wi-Fi. Does nothing if the last renewal is under 4 days old, unless --f
   --force        renew now regardless of age
   --login        ask for your Apple ID and password (and 2FA code), save them, then renew now
   --host <ip>    reach the phone at this address instead of looking for it
+  --version      print the version and exit
 
 env: IPA_UDID (pick a phone if several are paired), IPA_DEBUG=1 (verbose logs)";
 
@@ -56,12 +57,17 @@ macro_rules! say {
 #[tokio::main]
 async fn main() -> Result<(), Report> {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let dir = user_dir(true)?.join("ipa-renew");
-    std::fs::create_dir_all(dir.join("apps"))?;
     if args.iter().any(|a| a == "-h" || a == "--help") {
+        let dir = user_dir(true)?.join("ipa-renew");
         println!("{USAGE}\n\napps folder: {}", dir.join("apps").display());
         return Ok(());
     }
+    if args.iter().any(|a| a == "--version") {
+        println!("ipa-renew {}", env!("CARGO_PKG_VERSION"));
+        return Ok(());
+    }
+    let dir = user_dir(true)?.join("ipa-renew");
+    std::fs::create_dir_all(dir.join("apps"))?;
     let login = args.iter().any(|a| a == "--login");
     if args.iter().any(|a| a == "--install") {
         return install::install(&dir, login);

@@ -111,6 +111,7 @@ ipa-renew --force          # renew now
 ipa-renew --login          # save a new Apple ID / password (asks for 2FA), then renew now
 ipa-renew --host 1.2.3.4   # reach the phone at this address instead of looking for it
 ipa-renew --help           # also prints where your apps folder is
+ipa-renew --version        # print the version and exit
 ```
 
 If your terminal can't find `ipa-renew`, use its full path: `~/.local/bin/ipa-renew`, or `& "$env:LOCALAPPDATA\ipa-renew\ipa-renew.exe"` in PowerShell.
