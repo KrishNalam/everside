@@ -10,8 +10,9 @@ You need [Rust](https://rustup.rs) and [uv](https://docs.astral.sh/uv/getting-st
 
 ```sh
 cargo test
+uv run --no-project --python 3.13 --with pymobiledevice3==11.82.0 python -I tests/phone_check.py scripts/phone.py
 cargo build --release
-./target/release/ipa-renew --force   # a real renewal: needs a paired iPhone and an .ipa in the apps folder
+./target/release/everside --force   # a real renewal: needs a paired iPhone and an .ipa in the apps folder
 ```
 
 The README's [How it's built](README.md#how-its-built) section says what each file does. `scripts/phone.py` is compiled into the binary, so rebuild after changing it.

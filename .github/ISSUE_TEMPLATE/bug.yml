@@ -6,7 +6,7 @@ body:
     attributes:
       value: |
         This issue is public. Remove your Apple ID, passwords, 2FA codes and device UDID before posting.
-        Don't paste `IPA_DEBUG=1` output: it can contain login tokens.
+        Don't paste `EVERSIDE_DEBUG=1` output: it can contain login tokens.
   - type: textarea
     id: what
     attributes:
@@ -33,12 +33,12 @@ body:
   - type: input
     id: version
     attributes:
-      label: ipa-renew version
+      label: Everside version
       description: The release you downloaded, or the commit you built
     validations: { required: true }
   - type: textarea
     id: log
     attributes:
       label: Last lines of renew.log
-      description: It's in the ipa-renew folder, next to the apps folder that `ipa-renew --help` prints.
+      description: It's in the everside folder, next to the apps folder that `everside --help` prints.
       render: text
