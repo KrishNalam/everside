@@ -5,6 +5,7 @@
 Finds the phone and prints {"udid", "via", "ios"} as one JSON line, or exits 3 if it is out of
 reach. It then holds the connection open, which keeps a dozing phone awake while ipa-renew signs,
 and reads one JSON line from stdin: the signed .app folders to install. EOF installs nothing.
+After each install it prints {"error"}: null, or why that one failed.
 
 usbmuxd comes first: the phone on USB, and on macOS/Windows also a phone Finder or Apple Devices
 sees on Wi-Fi. Otherwise the phone is found on the LAN over Bonjour (_apple-mobdev2._tcp) and
@@ -35,6 +36,7 @@ L.LockdownClient.product_version = property(lambda s: (s.all_values or {}).get("
 NOT_FOUND = (ConnectionFailedToUsbmuxdError, NoDeviceConnectedError, DeviceNotFoundError)
 OUT_OF_REACH = 3
 BROWSE_SECONDS = 15
+INSTALL_SECONDS = 30 * 60  # a phone that leaves mid-install must not hang every later run
 
 
 async def connect(udid: str | None, host: str | None, hint: str | None) -> L.LockdownClient | None:
@@ -65,8 +67,12 @@ async def session(host: str | None, hint: str | None) -> int:
         sys.stdout.flush()
         line = await asyncio.to_thread(sys.stdin.readline)
         for app in json.loads(line) if line.strip() else []:
-            print(f"  installing {Path(app).name}...", flush=True)
-            await proxy.install_from_local(Path(app), developer=True)
+            error = None
+            try:
+                await asyncio.wait_for(proxy.install_from_local(Path(app), developer=True), INSTALL_SECONDS)
+            except Exception as e:  # the other apps still get their turn
+                error = f"{type(e).__name__}: {e}"
+            print(json.dumps({"error": error}), flush=True)
     return 0
 
 

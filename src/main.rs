@@ -4,6 +4,7 @@
 
 mod install;
 mod sign;
+mod state;
 
 use std::{
     fs::OpenOptions,
@@ -12,7 +13,7 @@ use std::{
     path::{Path, PathBuf},
     process::{Child, ChildStdout, Command, Stdio},
     sync::OnceLock,
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 use rootcause::prelude::*;
@@ -23,25 +24,23 @@ const PHONE_PY: &str = include_str!("../scripts/phone.py");
 const PYMOBILEDEVICE3: &str = "pymobiledevice3==11.82.0";
 /// phone.py's exit code when the phone is neither on USB nor on this Wi-Fi.
 const OUT_OF_REACH: i32 = 3;
-// Renewing more often than this is pointless; the scheduler calls us every 30 minutes.
-const MIN_AGE: Duration = Duration::from_secs(4 * 24 * 3600);
-// Free signing lasts 7 days; warn a day before.
-const WARN_AGE: Duration = Duration::from_secs(6 * 24 * 3600);
 
 const USAGE: &str = "\
-usage: ipa-renew [--install] [--force] [--login] [--host <ip>]
+usage: ipa-renew [--install] [--force] [--login] [--host <ip>] [--no-keyring]
 
 Re-signs every .ipa in the apps folder and reinstalls it on the paired iPhone, over USB or
-the same Wi-Fi. Does nothing if the last renewal is under 4 days old, unless --force.
+the same Wi-Fi. Leaves apps renewed in the last 4 days alone, unless --force.
 
   --install      set everything up: copy this program into place, log in, renew, and run it
                  every 30 minutes from now on
   --force        renew now regardless of age
   --login        ask for your Apple ID and password (and 2FA code), save them, then renew now
   --host <ip>    reach the phone at this address instead of looking for it
+  --no-keyring   Linux without a desktop: keep the login in a private folder, not a keyring
   --version      print the version and exit
 
-env: IPA_UDID (pick a phone if several are paired), IPA_DEBUG=1 (verbose logs)";
+env: IPA_UDID (pick a phone if several are paired), IPA_NTFY (ntfy topic address for warnings),
+     IPA_DEBUG=1 (verbose logs)";
 
 static LOG: OnceLock<PathBuf> = OnceLock::new();
 
@@ -69,9 +68,13 @@ async fn main() -> Result<(), Report> {
     let dir = user_dir(true)?.join("ipa-renew");
     std::fs::create_dir_all(dir.join("apps"))?;
     if let Some(arg) = unknown_arg(&args) {
-        bail!("unknown argument: {arg}\n\n{USAGE}");
+        eprintln!("unknown argument: {arg}\n\n{USAGE}");
+        std::process::exit(2);
     }
-    let login = args.iter().any(|a| a == "--login");
+    let mut login = args.iter().any(|a| a == "--login");
+    if args.iter().any(|a| a == "--no-keyring") {
+        login |= sign::use_private_folder(&dir)?;
+    }
     if args.iter().any(|a| a == "--install") {
         return install::install(&dir, login);
     }
@@ -91,14 +94,19 @@ async fn main() -> Result<(), Report> {
     LOG.set(dir.join("renew.log")).ok();
 
     if login {
-        sign::login(&dir.join("apple-id"))?;
+        sign::login(&dir)?;
     }
-    let stamp = dir.join("last-renewed");
-    let result = run(&dir, &stamp, force, host).await;
-    if let Err(e) = &result {
-        say!("failed: {}", first_line(e));
+    if !force && let Some((left, why)) = state::waiting(&dir) {
+        println!("the last renewal failed, next try in {} min (or use --force): {why}", left.as_secs() / 60 + 1);
+        warn_if_needed(&dir, Some(&why));
+        return Ok(());
     }
-    warn_if_expiring(&stamp, &result);
+    let result = run(&dir, force, host).await;
+    let why = result.as_ref().err().map(first_line);
+    if let Some(why) = &why {
+        say!("failed: {why}");
+    }
+    warn_if_needed(&dir, why.as_deref());
     result
 }
 
@@ -111,7 +119,7 @@ fn unknown_arg(args: &[String]) -> Option<&str> {
         }
         match arg.as_str() {
             "--host" => expect_host = true,
-            "--install" | "--force" | "--login" => {}
+            "--install" | "--force" | "--login" | "--no-keyring" => {}
             _ => return Some(arg),
         }
     }
@@ -143,13 +151,15 @@ mod argument_tests {
     }
 }
 
-async fn run(dir: &Path, stamp: &Path, force: bool, host: Option<IpAddr>) -> Result<(), Report> {
-    if let Some(age) = stamp_age(stamp).filter(|a| !force && *a < MIN_AGE) {
-        println!("renewed {}h ago, nothing to do (use --force)", age.as_secs() / 3600);
+async fn run(dir: &Path, force: bool, host: Option<IpAddr>) -> Result<(), Report> {
+    let apps = apps(&dir.join("apps"))?;
+    state::adopt_old_stamp(dir, &apps)?;
+    let due: Vec<PathBuf> = apps.into_iter().filter(|a| force || state::due(dir, a)).collect();
+    if due.is_empty() {
+        println!("no app is due yet, nothing to do (use --force)");
         return Ok(());
     }
 
-    let apps = apps(&dir.join("apps"))?;
     let script = dir.join("phone.py");
     std::fs::write(&script, PHONE_PY)?;
 
@@ -187,21 +197,51 @@ async fn run(dir: &Path, stamp: &Path, force: bool, host: Option<IpAddr>) -> Res
         }
     }
 
+    // Only failures from here on involve Apple or the phone, so only they make later runs wait.
+    let result = renew(dir, &due, udid, phone).await;
+    match &result {
+        Ok(()) => state::forget_failures(dir),
+        Err(e) => state::failed(dir, &first_line(e))?,
+    }
+    result
+}
+
+/// Sign and install each app. One app's failure doesn't stop the others.
+async fn renew(dir: &Path, due: &[PathBuf], udid: &str, mut phone: Phone) -> Result<(), Report> {
     // phone.py keeps the connection (and so the phone) awake while we sign.
-    let signed = sign::sign_all(&apps, udid, &dir.join("apple-id")).await;
-    if let Ok(signed) = &signed {
-        phone.install(signed)?;
+    let signed = sign::sign_all(due, udid, dir).await;
+    let folders: Vec<&PathBuf> = signed.iter().flatten().flatten().collect();
+    let sent = if folders.is_empty() { Ok(()) } else { phone.install(&folders) };
+    let finished = phone.finish_installs();
+    for folder in folders {
+        std::fs::remove_dir_all(folder).ok();
     }
-    let (code, err) = phone.finish()?;
-    for dir in signed.iter().flatten() {
-        std::fs::remove_dir_all(dir).ok();
+    let signed = signed?;
+    let (outcomes, err) = finished?;
+    if sent.is_err() {
+        bail!("lost the phone while signing: {err}");
     }
-    signed?;
-    if code != Some(0) {
-        bail!("install failed: {err}");
+
+    let mut outcomes = outcomes.into_iter();
+    let mut failures = Vec::new();
+    for (ipa, signed) in due.iter().zip(signed) {
+        let name = ipa.file_name().unwrap_or_default().to_string_lossy();
+        let error = match signed {
+            Err(e) => Some(first_line(&e)),
+            // phone.py answers in the order it was given the apps, and stops early only if it crashes.
+            Ok(_) => outcomes.next().unwrap_or_else(|| Some(err.clone())),
+        };
+        match error {
+            None => {
+                state::renewed(dir, ipa)?;
+                say!("renewed {name} for 7 days");
+            }
+            Some(e) => failures.push(format!("{name}: {e}")),
+        }
     }
-    std::fs::write(stamp, format!("{:?}\n", SystemTime::now()))?;
-    say!("renewed {} apps for 7 days", apps.len());
+    if !failures.is_empty() {
+        bail!("{} of {} apps not renewed: {}", failures.len(), due.len(), failures.join("; "));
+    }
     Ok(())
 }
 
@@ -238,19 +278,29 @@ impl Phone {
         Ok(if line.trim().is_empty() { None } else { Some(serde_json::from_str(&line)?) })
     }
 
-    fn install(&mut self, apps: &[PathBuf]) -> Result<(), Report> {
+    fn install(&mut self, apps: &[&PathBuf]) -> Result<(), Report> {
         let mut stdin = self.child.stdin.take().unwrap();
         writeln!(stdin, "{}", serde_json::to_string(apps)?)?;
         Ok(())
     }
 
-    /// Close stdin (an unsent install becomes "install nothing"), echo the rest of stdout, wait.
+    /// Each install's outcome, in order: None if it worked, else why not. Also the last stderr line.
+    fn finish_installs(mut self) -> Result<(Vec<Option<String>>, String), Report> {
+        drop(self.child.stdin.take());
+        let mut outcomes = Vec::new();
+        let mut line = String::new();
+        while self.stdout.read_line(&mut line)? > 0 {
+            let outcome: serde_json::Value = serde_json::from_str(&line)?;
+            outcomes.push(outcome["error"].as_str().map(str::to_owned));
+            line.clear();
+        }
+        Ok((outcomes, self.finish()?.1))
+    }
+
+    /// Close stdin (an unsent install becomes "install nothing") and wait.
     /// Returns the exit code and the last stderr line (the exception, for a traceback).
     fn finish(mut self) -> Result<(Option<i32>, String), Report> {
         drop(self.child.stdin.take());
-        let mut rest = String::new();
-        self.stdout.read_to_string(&mut rest)?;
-        print!("{rest}");
         let status = self.child.wait()?;
         let stderr = self.stderr.take().unwrap().join().unwrap_or_default();
         if std::env::var_os("IPA_DEBUG").is_some() || !status.success() && status.code() != Some(OUT_OF_REACH) {
@@ -292,31 +342,35 @@ pub fn user_dir(state: bool) -> Result<PathBuf, Report> {
     })
 }
 
-fn stamp_age(stamp: &Path) -> Option<Duration> {
-    std::fs::metadata(stamp).and_then(|m| m.modified()).ok()?.elapsed().ok()
-}
-
 /// The outermost message of an error report, without its tree drawing.
 fn first_line(e: &Report) -> String {
     let line = e.to_string().lines().find(|l| !l.trim().is_empty()).unwrap_or("").to_owned();
     line.trim_start_matches([' ', '●']).trim_matches('"').to_owned()
 }
 
-/// Whatever this run did, nag on the desktop once the apps are a day from expiring.
-fn warn_if_expiring(stamp: &Path, result: &Result<(), Report>) {
-    let age = stamp_age(stamp);
-    if age.is_some_and(|a| a < WARN_AGE) {
+/// Whatever this run did, say so when an app is a day from expiring or a new one can't be installed.
+fn warn_if_needed(dir: &Path, failure: Option<&str>) {
+    let ages: Vec<_> = apps(&dir.join("apps")).unwrap_or_default().iter().map(|a| state::age(dir, a)).collect();
+    if !state::should_notify(dir, &ages, failure.is_some()) {
         return;
     }
-    let since = age.map_or("never".into(), |a| format!("{} days ago", a.as_secs() / 86400));
-    let why = match result {
-        Err(e) => format!("Last attempt failed: {}", first_line(e)),
-        Ok(()) => "The phone hasn't been on USB or this Wi-Fi.".into(),
+    let title = match ages.iter().flatten().max() {
+        Some(oldest) => format!("An iPhone app was last renewed {} days ago (of 7)", oldest.as_secs() / 86400),
+        None => "Couldn't install your iPhone apps".into(),
     };
-    notify(
-        "Sideloaded iPhone apps expire soon",
-        &format!("Last renewed {since}. {why} Connect the phone to this Wi-Fi or run `ipa-renew --force`."),
-    );
+    let why = failure.map_or("The phone hasn't been on USB or this Wi-Fi.".into(), |f| format!("Last attempt failed: {f}"));
+    let body = format!("{}. Connect the phone to this Wi-Fi or run `ipa-renew --force`.", why.trim_end_matches('.'));
+    notify(&title, &body);
+    if let Ok(topic) = std::env::var("IPA_NTFY") {
+        // curl ships with Windows 10+ and macOS, and nearly every Linux.
+        let sent = Command::new("curl")
+            .args(["-fsS", "-m", "20", "-o", if cfg!(windows) { "NUL" } else { "/dev/null" }])
+            .args(["-H", &format!("Title: {title}"), "--data-raw", &body, "--url", &topic])
+            .status();
+        if !sent.is_ok_and(|s| s.success()) {
+            say!("couldn't send the warning to IPA_NTFY");
+        }
+    }
 }
 
 /// A desktop notification with each OS's built-in tool. Best effort: failures are ignored.

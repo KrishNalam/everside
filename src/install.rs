@@ -24,9 +24,11 @@ pub fn install(dir: &Path, login: bool) -> Result<(), Report> {
     copy_to(&std::env::current_exe()?, &exe).context(format!("couldn't write {}", exe.display()))?;
     println!("installed {}", exe.display());
 
+    // An earlier failure mustn't make this run wait its turn.
+    crate::state::forget_failures(dir);
     // Run the installed copy, not this one: macOS ties "Always Allow" for the keychain to a program.
     let mut first = Command::new(&exe);
-    if login || crate::sign::apple_id(&dir.join("apple-id")).is_err() {
+    if login || crate::sign::apple_id(dir).is_err() {
         first.arg("--login");
     }
     if !first.status()?.success() {
@@ -34,7 +36,11 @@ pub fn install(dir: &Path, login: bool) -> Result<(), Report> {
     }
 
     schedule(&exe)?;
-    println!("scheduled: it now checks every 30 minutes while you're logged in");
+    // No desktop means nobody stays logged in, and systemd stops a user's timers when they log out.
+    if dir.join("secrets").is_dir() && run(Command::new("loginctl").arg("enable-linger")).is_err() {
+        println!("one more step, so it also runs while you're logged out: sudo loginctl enable-linger \"$USER\"");
+    }
+    println!("scheduled: it now checks every 30 minutes");
     Ok(())
 }
 
@@ -62,7 +68,7 @@ fn find_uv() -> Option<PathBuf> {
 fn env() -> Vec<(&'static str, String)> {
     let uv = find_uv().map(|d| format!("{}:", d.display())).unwrap_or_default();
     let mut env = vec![("PATH", format!("{uv}/usr/local/bin:/usr/bin:/bin"))];
-    for key in ["IPA_UDID", "XDG_STATE_HOME", "XDG_DATA_HOME"] {
+    for key in ["IPA_UDID", "IPA_NTFY", "XDG_STATE_HOME", "XDG_DATA_HOME"] {
         env.extend(std::env::var(key).ok().filter(|v| !v.is_empty()).map(|v| (key, v)));
     }
     env

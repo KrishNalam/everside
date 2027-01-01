@@ -1,8 +1,8 @@
 # ipa-renew
 
-**Keep your sideloaded iPhone apps from expiring, automatically, whenever your phone is home.**
+**Auto-refresh your sideloaded iPhone apps before the 7 days run out, whenever your phone is home.**
 
-Apps you sideload with a free Apple ID stop opening after 7 days. `ipa-renew` is a small program that runs in the background on your computer (Windows, macOS or Linux). Every 30 minutes it checks whether your iPhone is plugged in or on the same Wi-Fi. When the last renewal is 4 or more days old, it signs every app again with a fresh 7-day profile and reinstalls it. Your app data is kept. You never have to touch the phone.
+Apps you sideload with a free Apple ID stop opening after 7 days. `ipa-renew` is a small program that runs in the background on your computer (Windows, macOS or Linux). Every 30 minutes it checks whether your iPhone is plugged in or on the same Wi-Fi. Any app last renewed 4 or more days ago is signed again with a fresh 7-day profile and reinstalled. Your app data is kept. To add or update an app, just drop its `.ipa` in a folder. You never have to touch the phone.
 
 There is **nothing to install on the iPhone**: no store app, no VPN, no profile.
 
@@ -10,7 +10,7 @@ There is **nothing to install on the iPhone**: no store app, no VPN, no profile.
 every 30 min (Task Scheduler / launchd / systemd)
    │
    ▼
-ipa-renew ── renewed < 4 days ago? ──► exit
+ipa-renew ── every app renewed < 4 days ago? ──► exit
    │
    ├─ find the phone ── USB, or Wi-Fi through usbmuxd (Finder / Apple Devices Wi-Fi sync)
    │                  └─ same Wi-Fi via Bonjour (_apple-mobdev2._tcp), last address first
@@ -22,7 +22,7 @@ ipa-renew ── renewed < 4 days ago? ──► exit
 
 ## Why another one?
 
-Tools for this already exist. Each one gives something up:
+Tools for this already exist:
 
 | | Auto-renews on home Wi-Fi | Nothing on the phone | Open source | Windows | macOS | Linux |
 |---|:-:|:-:|:-:|:-:|:-:|:-:|
@@ -31,9 +31,12 @@ Tools for this already exist. Each one gives something up:
 | [Sideloadly](https://sideloadly.io) daemon | ✅ | ✅ | ❌ | ✅ | ✅ | ❌ |
 | [iloader](https://iloader.app) | ❌ (installs by hand) | ✅ | ✅ | ✅ | ✅ | ✅ |
 | [Impactor](https://github.com/claration/impactor) | ✅ (USB only on Linux) | ✅ | ✅ | ✅ | ✅ | ✅ |
+| [Sidelight](https://github.com/second-light/Sidelight) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | **ipa-renew** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 
-The closest is Impactor, a full sideloading app with a GUI. On Linux, though, its auto-refresh needs the phone plugged in; `ipa-renew` renews over Wi-Fi there too. `ipa-renew` does only the renewing. It is a single command-line program with no GUI and no server to keep open: the OS scheduler starts it, it does its check, and it exits.
+The closest is Sidelight, a full sideloading app with a GUI. It does much more: app updates, Apple TV, and refreshing away from home. If you want a window to click in, use that.
+
+`ipa-renew` is for a computer you want to set up once and forget, like a home server or a [Raspberry Pi](#raspberry-pi-or-a-server-without-a-desktop). It is one small command-line program with no GUI and nothing kept running: the OS scheduler starts it, it does its check, and it exits.
 
 > **Status:** tested with a real iPhone on Linux. The Windows and macOS builds pass CI but haven't been tried with a real phone yet. If you run one, please [say how it went](../../issues/new/choose).
 
@@ -88,6 +91,18 @@ Then follow the section for your OS. The last step is the same everywhere: `--in
    ```
    This uses a systemd user timer. Without systemd, have cron run `~/.local/bin/ipa-renew` every 30 minutes.
 
+### Raspberry Pi, or a server without a desktop
+
+Use `ipa-renew-linux-arm64` on a 64-bit Raspberry Pi OS. Follow the Linux steps, but install with:
+
+```sh
+export IPA_NTFY=https://ntfy.sh/some-long-random-name   # optional, see below
+./ipa-renew-linux-arm64 --install --no-keyring
+```
+
+- **`--no-keyring`** is for systems with no desktop keyring. It keeps your Apple ID password, certificate and login data **unencrypted** in `~/.local/state/ipa-renew/secrets`, which only your user (and root) can open. Anyone who can read the disk or SD card can read them, so consider a separate Apple ID.
+- **`IPA_NTFY`** sends warnings to your phone through the free [ntfy](https://ntfy.sh) app, since there's no desktop to show them on. Subscribe to the same address in the app. Anyone who knows the address can read the warnings, so make it hard to guess. They can include app file names.
+
 ### Update or uninstall
 
 To update, download the new version and run it with `--install` again. It keeps your login and apps.
@@ -106,8 +121,8 @@ Then delete the program (`~/.local/bin/ipa-renew`, on Windows it's in the folder
 
 ```sh
 ipa-renew --install        # set up or update: copy into place, log in, renew, schedule
-ipa-renew                  # renew if the last renewal is 4+ days old (what the scheduler runs)
-ipa-renew --force          # renew now
+ipa-renew                  # renew the apps that are due (what the scheduler runs)
+ipa-renew --force          # renew every app now
 ipa-renew --login          # save a new Apple ID / password (asks for 2FA), then renew now
 ipa-renew --host 1.2.3.4   # reach the phone at this address instead of looking for it
 ipa-renew --help           # also prints where your apps folder is
@@ -116,11 +131,12 @@ ipa-renew --version        # print the version and exit
 
 If your terminal can't find `ipa-renew`, use its full path: `~/.local/bin/ipa-renew`, or `& "$env:LOCALAPPDATA\ipa-renew\ipa-renew.exe"` in PowerShell.
 
-To add or swap an app, drop its `.ipa` into the apps folder and run `ipa-renew --force`.
+To add or update an app, drop its `.ipa` into the apps folder. The next check installs it, or run `ipa-renew` to do it now. Removing an `.ipa` stops its renewals but leaves the app on the phone.
 
 | Env var | Purpose |
 |---|---|
 | `IPA_UDID` | Pick the phone when several are paired with this computer. Set it before `--install` so scheduled runs use it too (on Windows, set it for your user with `setx`) |
+| `IPA_NTFY` | An [ntfy](https://ntfy.sh) address to send warnings to, as well as the desktop. Set it before `--install`, like `IPA_UDID` |
 | `IPA_DEBUG=1` | Verbose logs, including every Apple request and the iPhone side's full output |
 
 **Files**, all in one folder per user (`ipa-renew --help` shows it):
@@ -131,9 +147,11 @@ To add or swap an app, drop its `.ipa` into the apps folder and run `ipa-renew -
 | macOS | `~/Library/Application Support/ipa-renew` |
 | Linux | `~/.local/state/ipa-renew` (or `$XDG_STATE_HOME/ipa-renew`) |
 
-It holds `apps/` (your IPAs), `renew.log` (one timestamped line per attempt), `last-renewed`, `last-address` (where the phone was last seen on Wi-Fi), and `apple-id`.
+It holds `apps/` (your IPAs), `renew.log` (one timestamped line per attempt), `renewed/` (when each app was last renewed), `last-address` (where the phone was last seen on Wi-Fi), and `apple-id`.
 
-**Expiry warning:** once the last renewal is 6+ days old, every run shows a desktop notification saying why it couldn't renew.
+**Warnings:** you get a notification, at most every 12 hours, when an app is a day from expiring or a new one can't be installed. It says why.
+
+**When something fails:** each app is renewed on its own, so one broken app doesn't stop the rest. After a failure it tries again in about 30 minutes, then less and less often, up to every 6 hours. `--force` tries right away.
 
 **Already use iloader?** `ipa-renew` reads iloader's saved login (with *save credentials* on), device trust and signing certificate, so you can skip `--login`. Both tools share one login and one certificate instead of fighting over them.
 
@@ -147,14 +165,14 @@ A locked iPhone dozes on Wi-Fi and only answers now and then, so a run can miss 
 
 ## Your Apple ID and what leaves your computer
 
-- **Your password** is saved in your OS keychain and used only to sign in to Apple.
+- **Your password** is saved in your OS keychain (or, with `--no-keyring`, unencrypted in a private folder) and used only to sign in to Apple.
 - **A third-party server helps with the login.** Apple expects sign-ins to carry device-verification codes ("anisette data") that only Apple's own software can make. `ipa-renew` gets them from `mac-ani.jkcoxson.com`, a server it doesn't control. That server sees your IP address and the identifier and verification data of the made-up "Mac" that `ipa-renew` signs in as. It is not sent your Apple ID, password or 2FA code.
 - **There is no `ipa-renew` server** and no telemetry. If you'd rather not use your main Apple ID, a separate free one works too.
 
 ## Limitations
 
-- **Same network only.** Apple only accepts these connections from the local network. A VPN back home (Tailscale, WireGuard) reaches the phone, but iOS hangs up as soon as the session starts. The phone has to be home about once every 5 days.
-- **You must be logged in to the computer.** The Apple ID password lives in your user keychain, so renewals run while you're logged in (the computer can be locked).
+- **Same network only.** The phone only accepts these connections from the local network. A VPN back home (Tailscale, WireGuard) reaches the phone, but iOS hangs up on the kind of connection `ipa-renew` uses. The phone has to be home about once every 5 days.
+- **You must be logged in to the computer.** The Apple ID password lives in your user keychain, so renewals run while you're logged in (the computer can be locked). `--no-keyring` on Linux removes this limit.
 - **Certificates are never revoked automatically.** If Apple says the certificate limit is reached, the run fails instead of revoking one, because revoking would break apps signed with it. Free one up in iloader or on [developer.apple.com](https://developer.apple.com/account/resources/certificates/list).
 - **Networks that block device-to-device traffic** (guest Wi-Fi, "AP/client isolation", many campus and hotel networks) hide the phone. Use a cable there.
 
@@ -175,8 +193,9 @@ Check the log first (`renew.log` in the folder above), or run `IPA_DEBUG=1 ipa-r
 ## How it's built
 
 ```
-src/main.rs        CLI, 4-day schedule, per-OS folders, log, expiry notification
+src/main.rs        CLI, a renewal from start to finish, per-OS folders, log, notifications
 src/install.rs     --install: copy into place, schedule with Task Scheduler / launchd / systemd
+src/state.rs       which apps are due, waiting after failures, spacing out warnings
 src/sign.rs        Apple ID login (--login, or iloader's saved one) and signing, with isideload
 scripts/phone.py   find the phone and install, with pymobiledevice3 (embedded in the binary)
 ```
