@@ -5,7 +5,7 @@ edition = "2024"
 license = "MIT"
 
 [dependencies]
-isideload = { version = "1.0.2", features = ["fs-storage"] }
+isideload = { version = "1.0.4", features = ["fs-storage"] }
 keyring = "4.2" # same store as iloader: Keychain, Credential Manager, Secret Service
 rpassword = "7"
 rustls = { version = "0.23", default-features = false, features = ["ring"] }
