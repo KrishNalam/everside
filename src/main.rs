@@ -26,7 +26,7 @@ const PYMOBILEDEVICE3: &str = "pymobiledevice3==11.82.0";
 const OUT_OF_REACH: i32 = 3;
 
 const USAGE: &str = "\
-usage: ipa-renew [--install] [--force] [--login] [--host <ip>] [--no-keyring]
+usage: everside [--install] [--force] [--login] [--host <ip>] [--no-keyring]
 
 Re-signs every .ipa in the apps folder and reinstalls it on the paired iPhone, over USB or
 the same Wi-Fi. Leaves apps renewed in the last 4 days alone, unless --force.
@@ -39,8 +39,8 @@ the same Wi-Fi. Leaves apps renewed in the last 4 days alone, unless --force.
   --no-keyring   Linux without a desktop: keep the login in a private folder, not a keyring
   --version      print the version and exit
 
-env: IPA_UDID (pick a phone if several are paired), IPA_NTFY (ntfy topic address for warnings),
-     IPA_DEBUG=1 (verbose logs)";
+env: EVERSIDE_UDID (pick a phone if several are paired), EVERSIDE_NTFY (ntfy topic address for warnings),
+     EVERSIDE_DEBUG=1 (verbose logs)";
 
 static LOG: OnceLock<PathBuf> = OnceLock::new();
 
@@ -57,15 +57,19 @@ macro_rules! say {
 async fn main() -> Result<(), Report> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.iter().any(|a| a == "-h" || a == "--help") {
-        let dir = user_dir(true)?.join("ipa-renew");
+        let dir = user_dir(true)?.join("everside");
         println!("{USAGE}\n\napps folder: {}", dir.join("apps").display());
         return Ok(());
     }
     if args.iter().any(|a| a == "--version") {
-        println!("ipa-renew {}", env!("CARGO_PKG_VERSION"));
+        println!("everside {}", env!("CARGO_PKG_VERSION"));
         return Ok(());
     }
-    let dir = user_dir(true)?.join("ipa-renew");
+    let dir = user_dir(true)?.join("everside");
+    let old = user_dir(true)?.join(install::OLD_NAME);
+    if old.exists() && !dir.exists() {
+        std::fs::rename(&old, &dir).context(format!("couldn't move {} to {}", old.display(), dir.display()))?;
+    }
     std::fs::create_dir_all(dir.join("apps"))?;
     if let Some(arg) = unknown_arg(&args) {
         eprintln!("unknown argument: {arg}\n\n{USAGE}");
@@ -89,7 +93,7 @@ async fn main() -> Result<(), Report> {
     #[allow(deprecated)]
     rustls::crypto::ring::default_provider().install_default().ok();
     isideload::init().ok();
-    let level = if std::env::var_os("IPA_DEBUG").is_some() { LevelFilter::DEBUG } else { LevelFilter::WARN };
+    let level = if std::env::var_os("EVERSIDE_DEBUG").is_some() { LevelFilter::DEBUG } else { LevelFilter::WARN };
     tracing_subscriber::fmt().with_max_level(level).init();
     LOG.set(dir.join("renew.log")).ok();
 
@@ -304,7 +308,7 @@ impl Phone {
         drop(self.child.stdin.take());
         let status = self.child.wait()?;
         let stderr = self.stderr.take().unwrap().join().unwrap_or_default();
-        if std::env::var_os("IPA_DEBUG").is_some() || !status.success() && status.code() != Some(OUT_OF_REACH) {
+        if std::env::var_os("EVERSIDE_DEBUG").is_some() || !status.success() && status.code() != Some(OUT_OF_REACH) {
             eprint!("{stderr}");
         }
         let last = stderr.lines().rfind(|l| !l.trim().is_empty()).unwrap_or("exited without a message");
@@ -360,16 +364,16 @@ fn warn_if_needed(dir: &Path, failure: Option<&str>) {
         None => "Couldn't install your iPhone apps".into(),
     };
     let why = failure.map_or("The phone hasn't been on USB or this Wi-Fi.".into(), |f| format!("Last attempt failed: {f}"));
-    let body = format!("{}. Connect the phone to this Wi-Fi or run `ipa-renew --force`.", why.trim_end_matches('.'));
+    let body = format!("{}. Connect the phone to this Wi-Fi or run `everside --force`.", why.trim_end_matches('.'));
     notify(&title, &body);
-    if let Ok(topic) = std::env::var("IPA_NTFY") {
+    if let Ok(topic) = std::env::var("EVERSIDE_NTFY") {
         // curl ships with Windows 10+ and macOS, and nearly every Linux.
         let sent = Command::new("curl")
             .args(["-fsS", "-m", "20", "-o", if cfg!(windows) { "NUL" } else { "/dev/null" }])
             .args(["-H", &format!("Title: {title}"), "--data-raw", &body, "--url", &topic])
             .status();
         if !sent.is_ok_and(|s| s.success()) {
-            say!("couldn't send the warning to IPA_NTFY");
+            say!("couldn't send the warning to EVERSIDE_NTFY");
         }
     }
 }
@@ -384,11 +388,11 @@ fn notify(title: &str, body: &str) {
     } else if cfg!(windows) {
         // A toast through Windows PowerShell's own app id, so nothing has to be registered.
         let mut c = Command::new("powershell");
-        c.args(["-NoProfile", "-Command", WINDOWS_TOAST]).env("IPA_TITLE", title).env("IPA_BODY", body);
+        c.args(["-NoProfile", "-Command", WINDOWS_TOAST]).env("EVERSIDE_TITLE", title).env("EVERSIDE_BODY", body);
         c
     } else {
         let mut c = Command::new("notify-send");
-        c.args(["-u", "critical", "-a", "ipa-renew", title, body]);
+        c.args(["-u", "critical", "-a", "everside", title, body]);
         c
     };
     let _ = cmd.status();
@@ -397,7 +401,7 @@ fn notify(title: &str, body: &str) {
 const WINDOWS_TOAST: &str = "\
 $m = [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime]
 $x = $m::GetTemplateContent([Windows.UI.Notifications.ToastTemplateType]::ToastText02)
-$t = $x.GetElementsByTagName('text'); $t[0].InnerText = $env:IPA_TITLE; $t[1].InnerText = $env:IPA_BODY
+$t = $x.GetElementsByTagName('text'); $t[0].InnerText = $env:EVERSIDE_TITLE; $t[1].InnerText = $env:EVERSIDE_BODY
 $m::CreateToastNotifier('{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\WindowsPowerShell\\v1.0\\powershell.exe').Show([Windows.UI.Notifications.ToastNotification]::new($x))";
 
 fn log(line: &str) {

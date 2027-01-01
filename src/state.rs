@@ -118,7 +118,7 @@ mod tests {
     const DAY: Duration = Duration::from_secs(24 * 3600);
 
     fn folder(name: &str) -> (PathBuf, PathBuf) {
-        let dir = std::env::temp_dir().join(format!("ipa-renew-{name}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("everside-{name}-{}", std::process::id()));
         fs::remove_dir_all(&dir).ok();
         fs::create_dir_all(&dir).unwrap();
         let ipa = dir.join("a.ipa");

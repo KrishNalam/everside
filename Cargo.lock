@@ -1048,6 +1048,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "everside"
+version = "0.4.0"
+dependencies = [
+ "isideload",
+ "keyring",
+ "rootcause",
+ "rpassword",
+ "rustls",
+ "serde_json",
+ "tokio",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "fastrand"
 version = "2.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1645,20 +1659,6 @@ checksum = "3a580c13f0ffc335ef42dd3f6b1a41b726051c5e1656d9a3aa6fddb3c5dfbbf9"
 dependencies = [
  "block-padding 0.4.2",
  "hybrid-array",
-]
-
-[[package]]
-name = "ipa-renew"
-version = "0.4.0"
-dependencies = [
- "isideload",
- "keyring",
- "rootcause",
- "rpassword",
- "rustls",
- "serde_json",
- "tokio",
- "tracing-subscriber",
 ]
 
 [[package]]

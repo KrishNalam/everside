@@ -7,6 +7,9 @@ use std::{
 
 use rootcause::prelude::*;
 
+/// What this program was called up to 0.3.0.
+pub const OLD_NAME: &str = "ipa-renew";
+
 /// Copy this binary to `dir`'s OS-specific home, renew once with that copy (logging in first if
 /// needed), and schedule it. Nothing is scheduled if that run fails, so a wrong
 /// password isn't retried against Apple every 30 minutes. A phone out of reach is not a failure.
@@ -17,9 +20,9 @@ pub fn install(dir: &Path, login: bool) -> Result<(), Report> {
     }
 
     let exe = if cfg!(windows) {
-        dir.join("ipa-renew.exe")
+        dir.join("everside.exe")
     } else {
-        std::env::home_dir().ok_or_else(|| report!("no home folder"))?.join(".local/bin/ipa-renew")
+        std::env::home_dir().ok_or_else(|| report!("no home folder"))?.join(".local/bin/everside")
     };
     copy_to(&std::env::current_exe()?, &exe).context(format!("couldn't write {}", exe.display()))?;
     println!("installed {}", exe.display());
@@ -36,6 +39,7 @@ pub fn install(dir: &Path, login: bool) -> Result<(), Report> {
     }
 
     schedule(&exe)?;
+    switch_off_old_job();
     // No desktop means nobody stays logged in, and systemd stops a user's timers when they log out.
     if dir.join("secrets").is_dir() && run(Command::new("loginctl").arg("enable-linger")).is_err() {
         println!("one more step, so it also runs while you're logged out: sudo loginctl enable-linger \"$USER\"");
@@ -68,7 +72,7 @@ fn find_uv() -> Option<PathBuf> {
 fn env() -> Vec<(&'static str, String)> {
     let uv = find_uv().map(|d| format!("{}:", d.display())).unwrap_or_default();
     let mut env = vec![("PATH", format!("{uv}/usr/local/bin:/usr/bin:/bin"))];
-    for key in ["IPA_UDID", "IPA_NTFY", "XDG_STATE_HOME", "XDG_DATA_HOME"] {
+    for key in ["EVERSIDE_UDID", "EVERSIDE_NTFY", "XDG_STATE_HOME", "XDG_DATA_HOME"] {
         env.extend(std::env::var(key).ok().filter(|v| !v.is_empty()).map(|v| (key, v)));
     }
     env
@@ -77,17 +81,17 @@ fn env() -> Vec<(&'static str, String)> {
 fn schedule(exe: &Path) -> Result<(), Report> {
     if cfg!(windows) {
         // Tasks get the user's own environment, so there is no PATH to pass on.
-        run(Command::new("powershell").args(["-NoProfile", "-Command", WINDOWS_TASK]).env("IPA_EXE", exe))
+        run(Command::new("powershell").args(["-NoProfile", "-Command", WINDOWS_TASK]).env("EVERSIDE_EXE", exe))
     } else if cfg!(target_os = "macos") {
         let home = std::env::home_dir().ok_or_else(|| report!("no home folder"))?;
         let agents = home.join("Library/LaunchAgents");
         std::fs::create_dir_all(&agents)?;
-        let plist = agents.join("ipa-renew.plist");
+        let plist = agents.join("everside.plist");
         std::fs::write(&plist, launch_agent(exe, &env()))?;
         let uid = Command::new("id").arg("-u").output()?.stdout;
         let gui = format!("gui/{}", String::from_utf8_lossy(&uid).trim());
         // Unload an earlier install; fails harmlessly when there is none.
-        Command::new("launchctl").args(["bootout", &format!("{gui}/ipa-renew")]).output().ok();
+        Command::new("launchctl").args(["bootout", &format!("{gui}/everside")]).output().ok();
         run(Command::new("launchctl").arg("bootstrap").arg(gui).arg(plist))
     } else {
         let config = match std::env::var_os("XDG_CONFIG_HOME") {
@@ -96,11 +100,27 @@ fn schedule(exe: &Path) -> Result<(), Report> {
         };
         let units = config.join("systemd/user");
         std::fs::create_dir_all(&units)?;
-        std::fs::write(units.join("ipa-renew.service"), systemd_service(exe, &env()))?;
-        std::fs::write(units.join("ipa-renew.timer"), SYSTEMD_TIMER)?;
+        std::fs::write(units.join("everside.service"), systemd_service(exe, &env()))?;
+        std::fs::write(units.join("everside.timer"), SYSTEMD_TIMER)?;
         run(Command::new("systemctl").args(["--user", "daemon-reload"]))
-            .context("no systemd here? Have cron run ipa-renew every 30 minutes instead")?;
-        run(Command::new("systemctl").args(["--user", "enable", "--now", "ipa-renew.timer"]))
+            .context("no systemd here? Have cron run everside every 30 minutes instead")?;
+        run(Command::new("systemctl").args(["--user", "enable", "--now", "everside.timer"]))
+    }
+}
+
+/// Keep the job `ipa-renew --install` set up from running beside this one. Best effort: usually
+/// there is none, and then these fail harmlessly.
+fn switch_off_old_job() {
+    let quiet = |program: &str, args: &[&str]| Command::new(program).args(args).output().ok();
+    if cfg!(windows) {
+        quiet("powershell", &["-NoProfile", "-Command", &format!("Disable-ScheduledTask {OLD_NAME}")]);
+    } else if cfg!(target_os = "macos") {
+        let uid = quiet("id", &["-u"]).map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned());
+        let job = format!("gui/{}/{OLD_NAME}", uid.unwrap_or_default());
+        quiet("launchctl", &["disable", &job]);
+        quiet("launchctl", &["bootout", &job]);
+    } else {
+        quiet("systemctl", &["--user", "disable", "--now", &format!("{OLD_NAME}.timer")]);
     }
 }
 
@@ -116,10 +136,10 @@ fn run(cmd: &mut Command) -> Result<(), Report> {
 // conhost --headless: no console window flashing up every 30 minutes.
 const WINDOWS_TASK: &str = "\
 $ErrorActionPreference = 'Stop'
-$a = New-ScheduledTaskAction -Execute conhost.exe -Argument ('--headless \"' + $env:IPA_EXE + '\"')
+$a = New-ScheduledTaskAction -Execute conhost.exe -Argument ('--headless \"' + $env:EVERSIDE_EXE + '\"')
 $t = New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval (New-TimeSpan -Minutes 30)
 $s = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable
-Register-ScheduledTask -TaskName ipa-renew -Action $a -Trigger $t -Settings $s -Force | Out-Null";
+Register-ScheduledTask -TaskName everside -Action $a -Trigger $t -Settings $s -Force | Out-Null";
 
 const SYSTEMD_TIMER: &str = "\
 [Unit]
@@ -148,7 +168,7 @@ fn launch_agent(exe: &Path, env: &[(&str, String)]) -> String {
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-  <key>Label</key><string>ipa-renew</string>
+  <key>Label</key><string>everside</string>
   <key>ProgramArguments</key><array><string>{exe}</string></array>
   <key>StartInterval</key><integer>1800</integer>
   <key>RunAtLoad</key><true/>
@@ -162,16 +182,16 @@ fn launch_agent(exe: &Path, env: &[(&str, String)]) -> String {
 #[test]
 fn escapes_odd_paths() {
     let env = [("PATH", "/a%b:/c\"d&e".to_owned())];
-    let unit = systemd_service(Path::new("/home/a $b/ipa-renew"), &env);
-    assert!(unit.contains("ExecStart=\"/home/a $$b/ipa-renew\"\n"), "{unit}");
+    let unit = systemd_service(Path::new("/home/a $b/everside"), &env);
+    assert!(unit.contains("ExecStart=\"/home/a $$b/everside\"\n"), "{unit}");
     assert!(unit.contains("Environment=\"PATH=/a%%b:/c\\\"d&e\"\n"), "{unit}");
-    let plist = launch_agent(Path::new("/Users/a&b/ipa-renew"), &env);
-    assert!(plist.contains("<string>/Users/a&amp;b/ipa-renew</string>"), "{plist}");
+    let plist = launch_agent(Path::new("/Users/a&b/everside"), &env);
+    assert!(plist.contains("<string>/Users/a&amp;b/everside</string>"), "{plist}");
 }
 
 #[test]
 fn copy_replaces_but_never_truncates_itself() {
-    let dir = std::env::temp_dir().join(format!("ipa-renew-test-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("everside-test-{}", std::process::id()));
     let (from, to) = (dir.join("from"), dir.join("bin/to"));
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(&from, "new").unwrap();
@@ -182,11 +202,11 @@ fn copy_replaces_but_never_truncates_itself() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-/// CI only: registers a real job for $IPA_TEST_EXE; the workflow then waits for it to run.
+/// CI only: registers a real job for $EVERSIDE_TEST_EXE; the workflow then waits for it to run.
 #[test]
 #[ignore = "changes this computer's scheduled jobs"]
 fn schedules_for_real() {
-    let exe = PathBuf::from(std::env::var("IPA_TEST_EXE").unwrap());
+    let exe = PathBuf::from(std::env::var("EVERSIDE_TEST_EXE").unwrap());
     schedule(&exe).unwrap();
     schedule(&exe).unwrap(); // installing again must work too
 }

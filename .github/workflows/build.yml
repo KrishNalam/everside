@@ -16,11 +16,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-22.04, target: x86_64-unknown-linux-gnu, name: ipa-renew-linux-x86_64 }
-          - { os: ubuntu-22.04-arm, target: aarch64-unknown-linux-gnu, name: ipa-renew-linux-arm64 }
-          - { os: macos-latest, target: aarch64-apple-darwin, name: ipa-renew-macos-arm64 }
-          - { os: macos-latest, target: x86_64-apple-darwin, name: ipa-renew-macos-x86_64 }
-          - { os: windows-latest, target: x86_64-pc-windows-msvc, name: ipa-renew-windows-x86_64.exe }
+          - { os: ubuntu-22.04, target: x86_64-unknown-linux-gnu, name: everside-linux-x86_64 }
+          - { os: ubuntu-22.04-arm, target: aarch64-unknown-linux-gnu, name: everside-linux-arm64 }
+          - { os: macos-latest, target: aarch64-apple-darwin, name: everside-macos-arm64 }
+          - { os: macos-latest, target: x86_64-apple-darwin, name: everside-macos-x86_64 }
+          - { os: windows-latest, target: x86_64-pc-windows-msvc, name: everside-windows-x86_64.exe }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -47,28 +47,28 @@ jobs:
             macOS) dir=~/Library/Application\ Support ;;
             Windows) dir=$(cygpath "$LOCALAPPDATA") ;;
           esac
-          IPA_TEST_EXE="$PWD/target/${{ matrix.target }}/release/ipa-renew"
-          if [ "$RUNNER_OS" = Windows ]; then IPA_TEST_EXE=$(cygpath -w "$IPA_TEST_EXE.exe"); fi
-          export IPA_TEST_EXE
+          EVERSIDE_TEST_EXE="$PWD/target/${{ matrix.target }}/release/everside"
+          if [ "$RUNNER_OS" = Windows ]; then EVERSIDE_TEST_EXE=$(cygpath -w "$EVERSIDE_TEST_EXE.exe"); fi
+          export EVERSIDE_TEST_EXE
           cargo test --target ${{ matrix.target }} -- --ignored
           # Windows' first run on its own is up to 30 minutes away: check it's due, then start it now.
           if [ "$RUNNER_OS" = Windows ]; then
             powershell -NoProfile -Command '
               $ErrorActionPreference = "Stop"
-              $next = (Get-ScheduledTaskInfo ipa-renew).NextRunTime
+              $next = (Get-ScheduledTaskInfo everside).NextRunTime
               "now $(Get-Date), next run $next"
               if (-not $next -or $next -gt (Get-Date).AddMinutes(31)) { throw "no run is due within 30 minutes" }
-              Start-ScheduledTask ipa-renew'
+              Start-ScheduledTask everside'
           fi
-          for _ in $(seq 60); do grep -s "no .ipa files" "$dir/ipa-renew/renew.log" && exit 0; sleep 2; done
+          for _ in $(seq 60); do grep -s "no .ipa files" "$dir/everside/renew.log" && exit 0; sleep 2; done
           if [ "$RUNNER_OS" = Windows ]; then
-            powershell -NoProfile -Command 'Get-ScheduledTask ipa-renew | Format-List State; (Get-ScheduledTask ipa-renew).Principal, (Get-ScheduledTask ipa-renew).Actions, (Get-ScheduledTaskInfo ipa-renew) | Format-List *; query user'
+            powershell -NoProfile -Command 'Get-ScheduledTask everside | Format-List State; (Get-ScheduledTask everside).Principal, (Get-ScheduledTask everside).Actions, (Get-ScheduledTaskInfo everside) | Format-List *; query user'
           fi
           echo "the scheduled job never ran"; exit 1
       - name: Stage binary
         shell: bash
         run: |
-          src=target/${{ matrix.target }}/release/ipa-renew
+          src=target/${{ matrix.target }}/release/everside
           [ -f "$src.exe" ] && src="$src.exe"
           mkdir dist && cp "$src" "dist/${{ matrix.name }}"
       - uses: actions/upload-artifact@v4

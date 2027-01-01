@@ -8,7 +8,7 @@ fn version_flag_prints_package_version_and_exits() {
         .join(format!("version-test-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
 
-    let output = Command::new(env!("CARGO_BIN_EXE_ipa-renew"))
+    let output = Command::new(env!("CARGO_BIN_EXE_everside"))
         .arg("--version")
         .env("HOME", &dir)
         .env("XDG_STATE_HOME", dir.join("state"))
@@ -28,7 +28,7 @@ fn version_flag_prints_package_version_and_exits() {
     );
     assert_eq!(
         String::from_utf8_lossy(&output.stdout),
-        format!("ipa-renew {}\n", env!("CARGO_PKG_VERSION"))
+        format!("everside {}\n", env!("CARGO_PKG_VERSION"))
     );
     assert!(entries.is_empty(), "--version created files in its home dir");
 }

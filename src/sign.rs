@@ -67,7 +67,7 @@ fn password(dir: &Path, email: &str) -> Result<String, Report> {
 pub async fn sign_all(apps: &[PathBuf], udid: &str, dir: &Path) -> Result<Vec<Result<PathBuf, Report>>, Report> {
     let email = apple_id(dir)?;
     let password = password(dir, &email)
-        .context("no saved Apple ID password: run `ipa-renew --login` in a terminal")?;
+        .context("no saved Apple ID password: run `everside --login` in a terminal")?;
 
     let anisette = RemoteV3AnisetteProvider::default_provider()?
         .set_serial_number("0".into())
@@ -80,7 +80,7 @@ pub async fn sign_all(apps: &[PathBuf], udid: &str, dir: &Path) -> Result<Vec<Re
 
     let tfa = async |_: TwoFactorCallbackParams| -> Result<TwoFactorCallbackResponse, Report> {
         if !std::io::stdin().is_terminal() {
-            eprintln!("Apple wants a 2FA code: run `ipa-renew --force` in a terminal once");
+            eprintln!("Apple wants a 2FA code: run `everside --force` in a terminal once");
             return Ok(TwoFactorCallbackResponse::Abort);
         }
         println!("Enter the 2FA code sent to your devices:");
@@ -118,13 +118,13 @@ pub fn apple_id(dir: &Path) -> Result<String, Report> {
     }
     let ids: serde_json::Value = serde_json::from_slice(
         &std::fs::read(crate::user_dir(false)?.join("me.nabdev.iloader/data.json"))
-            .context("no Apple ID saved: run `ipa-renew --login` in a terminal")?,
+            .context("no Apple ID saved: run `everside --login` in a terminal")?,
     )?;
-    Ok(ids["ids"][0].as_str().ok_or_else(|| report!("no Apple ID saved: run `ipa-renew --login`"))?.to_lowercase())
+    Ok(ids["ids"][0].as_str().ok_or_else(|| report!("no Apple ID saved: run `everside --login`"))?.to_lowercase())
 }
 
 /// Ask for the Apple ID and password, and save them where iloader keeps them (the OS keychain),
-/// so iloader and ipa-renew share one login, or in the private folder. The next sign-in checks them for real.
+/// so iloader and everside share one login, or in the private folder. The next sign-in checks them for real.
 pub fn login(dir: &Path) -> Result<(), Report> {
     if !std::io::stdin().is_terminal() {
         bail!("--login needs a terminal");

@@ -1,9 +1,9 @@
-"""Reach the paired iPhone for ipa-renew, which embeds this file and runs it with uv.
+"""Reach the paired iPhone for everside, which embeds this file and runs it with uv.
 
   phone.py session [--host ip] [--hint ip]
 
 Finds the phone and prints {"udid", "via", "ios"} as one JSON line, or exits 3 if it is out of
-reach. It then holds the connection open, which keeps a dozing phone awake while ipa-renew signs,
+reach. It then holds the connection open, which keeps a dozing phone awake while everside signs,
 and reads one JSON line from stdin: a list of {"app": signed .app folder, "certs": what this printed
 when it last installed that same app, or null}. EOF installs nothing. After each app it prints
 {"error": null or why it failed, "certs", "quick": whether sending the new profile was enough}.
@@ -109,7 +109,7 @@ async def renew(ld: L.LockdownClient, app: Path, certs_before: str | None) -> di
 
 
 async def session(host: str | None, hint: str | None) -> int:
-    ld = await connect(os.environ.get("IPA_UDID") or None, host, hint)
+    ld = await connect(os.environ.get("EVERSIDE_UDID") or None, host, hint)
     if ld is None:
         return OUT_OF_REACH
     udid, address = ld.udid, getattr(ld, "hostname", None)
