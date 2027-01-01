@@ -2,6 +2,7 @@
 //! same Wi-Fi as this computer, re-sign every app and reinstall it. Linux, macOS, Windows.
 //! No store app on the phone. See README.md.
 
+mod install;
 mod sign;
 
 use std::{
@@ -28,11 +29,13 @@ const MIN_AGE: Duration = Duration::from_secs(4 * 24 * 3600);
 const WARN_AGE: Duration = Duration::from_secs(6 * 24 * 3600);
 
 const USAGE: &str = "\
-usage: ipa-renew [--force] [--login] [--host <ip>]
+usage: ipa-renew [--install] [--force] [--login] [--host <ip>]
 
 Re-signs every .ipa in the apps folder and reinstalls it on the paired iPhone, over USB or
 the same Wi-Fi. Does nothing if the last renewal is under 4 days old, unless --force.
 
+  --install      set everything up: copy this program into place, log in, renew, and run it
+                 every 30 minutes from now on
   --force        renew now regardless of age
   --login        ask for your Apple ID and password (and 2FA code), save them, then renew now
   --host <ip>    reach the phone at this address instead of looking for it
@@ -60,6 +63,9 @@ async fn main() -> Result<(), Report> {
         return Ok(());
     }
     let login = args.iter().any(|a| a == "--login");
+    if args.iter().any(|a| a == "--install") {
+        return install::install(&dir, login);
+    }
     let force = login || args.iter().any(|a| a == "--force");
     let host = match args.iter().position(|a| a == "--host") {
         Some(i) => Some(args.get(i + 1).ok_or_else(|| report!("--host needs an address"))?.parse::<IpAddr>()?),

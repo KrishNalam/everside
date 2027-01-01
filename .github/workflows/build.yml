@@ -35,6 +35,22 @@ jobs:
         run: |
           out=$(uv run -q --no-project --python 3.13 --with pymobiledevice3==11.82.0 python -I scripts/phone.py 2>&1 || true)
           grep -q "phone.py session" <<<"$out" || { echo "$out"; exit 1; }
+      # With no apps to renew, a scheduled run logs "no .ipa files": proof that the OS started it.
+      - name: The scheduled job really runs
+        if: matrix.target != 'x86_64-apple-darwin'
+        shell: bash
+        run: |
+          case "$RUNNER_OS" in
+            Linux) sudo loginctl enable-linger "$USER"; export XDG_RUNTIME_DIR="/run/user/$(id -u)"; dir=~/.local/state ;;
+            macOS) dir=~/Library/Application\ Support ;;
+            Windows) dir=$(cygpath "$LOCALAPPDATA") ;;
+          esac
+          IPA_TEST_EXE="$PWD/target/${{ matrix.target }}/release/ipa-renew"
+          if [ "$RUNNER_OS" = Windows ]; then IPA_TEST_EXE=$(cygpath -w "$IPA_TEST_EXE.exe"); fi
+          export IPA_TEST_EXE
+          cargo test --target ${{ matrix.target }} -- --ignored
+          for _ in $(seq 60); do grep -s "no .ipa files" "$dir/ipa-renew/renew.log" && exit 0; sleep 2; done
+          echo "the scheduled job never ran"; exit 1
       - name: Stage binary
         shell: bash
         run: |

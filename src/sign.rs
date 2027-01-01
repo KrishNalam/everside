@@ -75,7 +75,7 @@ pub async fn sign_all(apps: &[PathBuf], udid: &str, apple_id_file: &Path) -> Res
 }
 
 /// The Apple ID saved by `--login`, else the first one iloader saved.
-fn apple_id(apple_id_file: &Path) -> Result<String, Report> {
+pub fn apple_id(apple_id_file: &Path) -> Result<String, Report> {
     if let Ok(email) = std::fs::read_to_string(apple_id_file) {
         return Ok(email.trim().to_owned());
     }
